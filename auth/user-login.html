@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#101828">
+    <title>User Login | Marketing Booster</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="login-shell">
+        <section class="brand-panel" aria-label="Marketing Booster">
+            <div class="brand"><div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div><span>Marketing Booster</span></div>
+            <div class="brand-copy">
+                <p class="eyebrow">YOUR GROWTH, IN FOCUS</p>
+                <h1>Make your next move <em>count.</em></h1>
+                <p>Sign in to pick up where you left off and keep your marketing moving.</p>
+            </div>
+            <div class="visual-card" aria-hidden="true">
+                <div class="chart-header"><span>Campaign growth</span><strong>+24.8%</strong></div>
+                <div class="chart"><span class="bar bar-one"></span><span class="bar bar-two"></span><span class="bar bar-three"></span><span class="bar bar-four"></span><span class="bar bar-five"></span></div>
+            </div>
+            <div class="panel-footer"><span class="avatar-group"><span>AR</span><span>MK</span><span>+</span></span><p><strong>2,400+</strong> marketers growing every day</p></div>
+        </section>
+        <section class="login-panel">
+            <form class="login-form" id="user-login-form">
+                <div class="form-heading"><p class="mobile-brand">Marketing Booster</p><p class="role-badge">USER ACCOUNT</p><h2>User login</h2><p>Enter your account details to continue.</p></div>
+                <div class="input-field"><label for="user-email">Email address</label><input type="email" id="user-email" name="email" placeholder="you@company.com" autocomplete="email" required></div>
+                <div class="input-field">
+                    <div class="label-row"><label for="user-password">Password</label><a href="forgot-password.html">Forgot password?</a></div>
+                    <div class="password-wrap"><input type="password" id="user-password" name="password" placeholder="Enter your password" autocomplete="current-password" maxlength="128" required><button class="password-toggle" type="button" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.8"></circle></svg></button></div>
+                </div>
+                <label class="remember"><input type="checkbox" name="remember"><span>Keep me signed in</span></label>
+                <button class="button" type="submit"><span>Sign in as user</span><span aria-hidden="true">&rarr;</span></button>
+                <p class="form-feedback" id="user-login-feedback" role="status" aria-live="polite"></p>
+                <p class="signup">Don't have an account? <a href="signup.html">Create account</a></p>
+                <p class="signup"><a href="../website/index.html">Back to home</a></p>
+            </form>
+        </section>
+    </main>
+    <script src="user-login.js" defer></script>
+</body>
+</html>

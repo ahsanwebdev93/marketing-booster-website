@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f3f5f2">
+    <title>Website overview | Marketing Booster</title>
+    <link rel="stylesheet" href="dashboard.css">
+    <script src="shared.js" defer></script>
+    <script src="dashboard.js" defer></script>
+</head>
+<body>
+    <div class="dashboard">
+        <aside class="sidebar">
+            <a class="logo" href="dashboard.html" aria-label="Marketing Booster overview"><span class="logo-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Marketing<br>Booster</span></a>
+            <nav class="navigation" aria-label="Admin navigation">
+                <p class="nav-label">WEBSITE</p>
+                <a class="nav-link active" href="dashboard.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"></rect><rect x="14" y="3" width="7" height="7" rx="2"></rect><rect x="3" y="14" width="7" height="7" rx="2"></rect><rect x="14" y="14" width="7" height="7" rx="2"></rect></svg><span>Overview</span></a>
+                <a class="nav-link" href="leads.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H7l-3 3z"></path><path d="M8 9h8M8 13h5"></path></svg><span>Inquiries</span></a>
+                <a class="nav-link" href="content.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"></path><path d="M14 3v5h5M8 12h8M8 16h8"></path></svg><span>Service content</span></a>
+                <a class="nav-link" href="/website/index.html" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"></path><path d="M18 13v6H5V6h6"></path></svg><span>View website ↗</span></a>
+            </nav>
+            <div class="sidebar-profile"><div class="profile-avatar">MB</div><div><strong>Administrator</strong><span>Admin</span></div><button type="button" data-logout>Sign out</button></div>
+        </aside>
+        <main class="main-content">
+            <header class="topbar">
+                <div><p class="date">WEBSITE MANAGEMENT</p><h1>Your website at a glance</h1></div>
+                <a class="add-button" href="leads.html">Review inquiries <span aria-hidden="true">→</span></a>
+            </header>
+            <p class="admin-message" data-admin-message hidden role="status"></p>
+            <section class="metrics" aria-label="Website metrics">
+                <article class="metric-card"><div class="metric-top"><span>Total inquiries</span></div><strong data-count="leads">—</strong><p class="admin-card-note">Messages received through the website</p></article>
+                <article class="metric-card"><div class="metric-top"><span>New inquiries</span></div><strong data-count="new-leads">—</strong><p class="admin-card-note">Waiting for your follow-up</p></article>
+                <article class="metric-card"><div class="metric-top"><span>Website page views</span></div><strong data-count="page-views">—</strong><p class="admin-card-note">Tracked on the public website pages</p></article>
+                <article class="metric-card"><div class="metric-top"><span>Service entries</span></div><strong data-count="services">—</strong><p class="admin-card-note">Editable service-guide entries</p></article>
+            </section>
+            <section class="dashboard-grid">
+                <article class="panel admin-welcome">
+                    <p class="panel-kicker">GET STARTED</p><h2>Keep the important work moving.</h2>
+                    <p>Review incoming project inquiries, update service titles and descriptions, and see how often your website pages are viewed.</p>
+                    <div class="admin-shortcuts"><a href="leads.html">Open inquiries <span>→</span></a><a href="content.html">Edit service guide <span>→</span></a><a href="/website/index.html" target="_blank" rel="noopener noreferrer">Visit public website <span>↗</span></a></div>
+                </article>
+                <article class="panel admin-note">
+                    <p class="panel-kicker">PRIVACY NOTE</p><h2>Lead details stay in your local database.</h2>
+                    <p>Keep the database and environment file backed up securely. The built-in SQLite session store is suitable for a single Node.js server; use HTTPS and a persistent disk when deploying.</p>
+                </article>
+            </section>
+        </main>
+    </div>
+</body>
+</html>

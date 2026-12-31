@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Service content | Marketing Booster</title><link rel="stylesheet" href="dashboard.css">
+    <script src="shared.js" defer></script><script src="content.js" defer></script>
+</head>
+<body>
+    <div class="dashboard">
+        <aside class="sidebar">
+            <a class="logo" href="dashboard.html"><span class="logo-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Marketing<br>Booster</span></a>
+            <nav class="navigation" aria-label="Admin navigation"><p class="nav-label">WEBSITE</p>
+                <a class="nav-link" href="dashboard.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"></rect><rect x="14" y="3" width="7" height="7" rx="2"></rect><rect x="3" y="14" width="7" height="7" rx="2"></rect><rect x="14" y="14" width="7" height="7" rx="2"></rect></svg><span>Overview</span></a><a class="nav-link" href="leads.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H7l-3 3z"></path><path d="M8 9h8M8 13h5"></path></svg><span>Inquiries</span></a>
+                <a class="nav-link active" href="content.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"></path><path d="M14 3v5h5M8 12h8M8 16h8"></path></svg><span>Service content</span></a><a class="nav-link" href="/website/index.html" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"></path><path d="M18 13v6H5V6h6"></path></svg><span>View website ↗</span></a>
+            </nav>
+            <div class="sidebar-profile"><div class="profile-avatar">MB</div><div><strong>Administrator</strong><span>Admin</span></div><button type="button" data-logout>Sign out</button></div>
+        </aside>
+        <main class="main-content">
+            <header class="topbar"><div><p class="date">CONTENT MANAGEMENT</p><h1>Service guide</h1></div><a class="add-button" href="/website/services-blog.html" target="_blank" rel="noopener noreferrer">Preview guide ↗</a></header>
+            <p class="admin-message" data-admin-message hidden role="status"></p>
+            <p class="admin-intro">Edit each service title and optional short description. Longer service details on the guide remain unchanged.</p>
+            <section id="services-list" class="service-editor-list" aria-live="polite"><p class="empty-state">Loading service entries…</p></section>
+        </main>
+    </div>
+</body>
+</html>

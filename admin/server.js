@@ -1,0 +1,593 @@
+require("dotenv").config();
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const session = require("express-session");
+const SQLite = require("node:sqlite");
+const helmet = require("helmet");
+const nodemailer = require("nodemailer");
+
+const rootDir = path.resolve(__dirname, "..");
+const serviceSeeds = [
+    ["online-store-development", "Online Store Development"],
+    ["mobile-apps-ecommerce", "E-commerce Mobile Apps"],
+    ["integrations", "E-commerce Integrations"],
+    ["marketplace-management", "Marketplace Management"],
+    ["marketing-and-design", "E-commerce Marketing and Design"],
+    ["youtube-automation-ai", "YouTube Automation with AI"],
+    ["web-development", "Web Development"],
+    ["mobile-app-development", "Mobile App Development"],
+    ["custom-software", "Custom Software"],
+    ["ui-ux-design", "UI/UX Design"],
+    ["ai-and-automation", "AI and Automation"],
+    ["cloud-and-devops", "Cloud and DevOps"],
+    ["testing-and-security", "Testing and Security"],
+    ["maintenance-and-support", "Maintenance and Support"]
+];
+
+function createApp(options = {}) {
+    const env = options.env || process.env;
+    const email = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+    const password = String(env.ADMIN_PASSWORD || "");
+    const secret = String(env.SESSION_SECRET || "");
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error("Set ADMIN_EMAIL to a valid administrator email.");
+    }
+    if (password.length < 8) {
+        throw new Error("Set ADMIN_PASSWORD to a unique password of at least 8 characters.");
+    }
+    if (secret.length < 32) {
+        throw new Error("Set SESSION_SECRET to a random value of at least 32 characters.");
+    }
+
+    const appBaseUrl = String(env.APP_BASE_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, "");
+    let parsedAppBaseUrl;
+    try {
+        parsedAppBaseUrl = new URL(appBaseUrl);
+    } catch {
+        throw new Error("Set APP_BASE_URL to a valid HTTP(S) origin.");
+    }
+    if (!["http:", "https:"].includes(parsedAppBaseUrl.protocol)
+        || parsedAppBaseUrl.pathname !== "/" || parsedAppBaseUrl.search || parsedAppBaseUrl.hash
+        || (env.NODE_ENV === "production" && parsedAppBaseUrl.protocol !== "https:")) {
+        throw new Error("APP_BASE_URL must be an HTTP(S) origin, and HTTPS in production.");
+    }
+
+    const smtpFields = [env.SMTP_HOST, env.SMTP_USER, env.SMTP_PASSWORD, env.SMTP_FROM];
+    const smtpConfigured = smtpFields.every((value) => String(value || "").trim());
+    const smtpPartiallyConfigured = smtpFields.some((value) => String(value || "").trim()) && !smtpConfigured;
+    const smtpPort = Number(env.SMTP_PORT || 587);
+    if (smtpConfigured && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) {
+        throw new Error("SMTP_PORT must be a valid port number.");
+    }
+    const mailer = options.mailer || (smtpConfigured
+        ? nodemailer.createTransport({
+            host: String(env.SMTP_HOST).trim(),
+            port: smtpPort,
+            secure: String(env.SMTP_SECURE || "").toLowerCase() === "true" || smtpPort === 465,
+            auth: {
+                user: String(env.SMTP_USER),
+                pass: String(env.SMTP_PASSWORD)
+            },
+            tls: { minVersion: "TLSv1.2" }
+        })
+        : null);
+
+    const dataDir = options.dataDir || path.join(rootDir, "data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    const db = new SQLite.DatabaseSync(options.databasePath || path.join(dataDir, "site.sqlite"));
+    db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS sessions (
+            sid TEXT PRIMARY KEY,
+            sess TEXT NOT NULL,
+            expires INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            password_salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS password_resets (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS leads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'closed')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS services (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS page_views (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            page TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS page_views_created_at_idx ON page_views(created_at);
+        CREATE INDEX IF NOT EXISTS leads_created_at_idx ON leads(created_at);
+    `);
+
+    const insertService = db.prepare("INSERT OR IGNORE INTO services (id, title, summary) VALUES (?, ?, ?)");
+    for (const [id, title] of serviceSeeds) {
+        insertService.run(id, title, "");
+    }
+
+    class SQLiteSessionStore extends session.Store {
+        get(sid, callback) {
+            try {
+                const row = db.prepare("SELECT sess, expires FROM sessions WHERE sid = ?").get(sid);
+                if (!row) return callback(null, null);
+                if (row.expires <= Date.now()) {
+                    db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
+                    return callback(null, null);
+                }
+                callback(null, JSON.parse(row.sess));
+            } catch (error) {
+                callback(error);
+            }
+        }
+
+        set(sid, sess, callback = () => {}) {
+            try {
+                const expires = sess.cookie && sess.cookie.expires
+                    ? new Date(sess.cookie.expires).getTime()
+                    : Date.now() + 86400000;
+                db.prepare(`
+                    INSERT INTO sessions (sid, sess, expires) VALUES (?, ?, ?)
+                    ON CONFLICT(sid) DO UPDATE SET sess = excluded.sess, expires = excluded.expires
+                `).run(sid, JSON.stringify(sess), expires);
+                callback(null);
+            } catch (error) {
+                callback(error);
+            }
+        }
+
+        destroy(sid, callback = () => {}) {
+            try {
+                db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
+                callback(null);
+            } catch (error) {
+                callback(error);
+            }
+        }
+
+        touch(sid, sess, callback = () => {}) {
+            try {
+                const expires = sess.cookie && sess.cookie.expires
+                    ? new Date(sess.cookie.expires).getTime()
+                    : Date.now() + 86400000;
+                db.prepare("UPDATE sessions SET expires = ? WHERE sid = ?").run(expires, sid);
+                callback(null);
+            } catch (error) {
+                callback(error);
+            }
+        }
+    }
+
+    const app = express();
+    app.disable("x-powered-by");
+    app.set("trust proxy", env.NODE_ENV === "production" ? 1 : false);
+    app.use(helmet({
+        contentSecurityPolicy: {
+            directives: {
+                defaultSrc: ["'self'"],
+                baseUri: ["'self'"],
+                fontSrc: ["'self'", "https://cdnjs.cloudflare.com", "data:"],
+                formAction: ["'self'"],
+                frameAncestors: ["'none'"],
+                imgSrc: ["'self'", "data:", "https://images.unsplash.com"],
+                scriptSrc: ["'self'"],
+                styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
+                connectSrc: ["'self'"],
+                objectSrc: ["'none'"],
+                upgradeInsecureRequests: env.NODE_ENV === "production" ? [] : null
+            }
+        }
+    }));
+    app.use(session({
+        name: "mb.admin",
+        secret,
+        store: new SQLiteSessionStore(),
+        resave: false,
+        saveUninitialized: false,
+        cookie: {
+            httpOnly: true,
+            sameSite: "strict",
+            secure: env.NODE_ENV === "production",
+            maxAge: 8 * 60 * 60 * 1000
+        }
+    }));
+    app.use(express.json({ limit: "20kb", type: "application/json" }));
+
+    const loginLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 8,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Too many sign-in attempts. Try again in 15 minutes." }
+    });
+    const leadLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 5,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Too many messages. Please try again later." }
+    });
+    const trackingLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 120,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Page-view limit reached. Try again later." }
+    });
+    const userLoginLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 8,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Too many sign-in attempts. Try again in 15 minutes." }
+    });
+    const registrationLimiter = rateLimit({
+        windowMs: 60 * 60 * 1000,
+        limit: 5,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Too many account creation attempts. Try again later." }
+    });
+    const passwordResetLimiter = rateLimit({
+        windowMs: 60 * 60 * 1000,
+        limit: 5,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+        message: { error: "Too many password recovery attempts. Try again later." }
+    });
+    const passwordSalt = crypto.randomBytes(16);
+    const configuredPasswordHash = crypto.scryptSync(password, passwordSalt, 64);
+    const dummyUserSalt = crypto.randomBytes(16);
+
+    function csrfToken(req) {
+        if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+        return req.session.csrfToken;
+    }
+    function requireAdmin(req, res, next) {
+        if (req.session.admin !== true) return res.status(401).json({ error: "Admin sign-in required." });
+        next();
+    }
+    function requireAdminPage(req, res, next) {
+        if (req.session.admin !== true) return res.redirect("/auth/admin-login.html");
+        next();
+    }
+    function requireUser(req, res, next) {
+        if (!Number.isSafeInteger(req.session.userId)) {
+            return res.status(401).json({ error: "Sign in to your account to continue." });
+        }
+        next();
+    }
+    function startUserSession(req, res, next, userId) {
+        req.session.regenerate((error) => {
+            if (error) return next(error);
+            req.session.userId = userId;
+            req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+            req.session.save((saveError) => {
+                if (saveError) return next(saveError);
+                res.json({ ok: true, redirect: "/website/index.html" });
+            });
+        });
+    }
+    function requireCsrf(req, res, next) {
+        const token = req.get("X-CSRF-Token") || (req.body && req.body.csrfToken);
+        const expected = req.session.csrfToken;
+        if (typeof token !== "string" || typeof expected !== "string") {
+            return res.status(403).json({ error: "Your session token expired. Refresh and try again." });
+        }
+        const tokenBuffer = Buffer.from(token);
+        const expectedBuffer = Buffer.from(expected);
+        if (tokenBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(tokenBuffer, expectedBuffer)) {
+            return res.status(403).json({ error: "Your session token expired. Refresh and try again." });
+        }
+        next();
+    }
+
+    app.get("/", (_req, res) => res.redirect("/website/index.html"));
+    app.get("/api/auth/csrf", (req, res) => {
+        res.set("Cache-Control", "no-store");
+        res.json({ csrfToken: csrfToken(req) });
+    });
+    app.post("/api/auth/login", loginLimiter, requireCsrf, (req, res, next) => {
+        const submittedEmail = String(req.body && req.body.email || "").trim().toLowerCase();
+        const submittedPassword = String(req.body && req.body.password || "");
+        crypto.scrypt(submittedPassword, passwordSalt, 64, (hashError, submittedHash) => {
+            if (hashError) return next(hashError);
+            const credentialsMatch = submittedEmail === email
+                && crypto.timingSafeEqual(submittedHash, configuredPasswordHash);
+            if (!credentialsMatch) return res.status(401).json({ error: "Email or password is incorrect." });
+
+            req.session.regenerate((error) => {
+                if (error) return next(error);
+                req.session.admin = true;
+                req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+                req.session.save((saveError) => {
+                    if (saveError) return next(saveError);
+                    res.json({ ok: true, redirect: "/admin/dashboard.html" });
+                });
+            });
+        });
+    });
+    app.post("/api/auth/logout", requireAdmin, requireCsrf, (req, res, next) => {
+        req.session.destroy((error) => {
+            if (error) return next(error);
+            res.clearCookie("mb.admin", { httpOnly: true, sameSite: "strict", secure: env.NODE_ENV === "production" });
+            res.json({ ok: true, redirect: "/auth/admin-login.html" });
+        });
+    });
+    app.get("/api/auth/session", requireAdmin, (_req, res) => res.json({ authenticated: true }));
+    app.post("/api/auth/user-register", registrationLimiter, requireCsrf, (req, res, next) => {
+        const name = String(req.body && req.body.name || "").trim();
+        const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
+        const userPassword = String(req.body && req.body.password || "");
+        if (name.length < 2 || name.length > 80
+            || userEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)
+            || userPassword.length < 8 || userPassword.length > 128) {
+            return res.status(400).json({ error: "Enter a name, valid email, and password between 8 and 128 characters." });
+        }
+
+        const salt = crypto.randomBytes(16);
+        crypto.scrypt(userPassword, salt, 64, (hashError, hash) => {
+            if (hashError) return next(hashError);
+            const result = db.prepare(`
+                INSERT OR IGNORE INTO users (name, email, password_salt, password_hash)
+                VALUES (?, ?, ?, ?)
+            `).run(name, userEmail, salt.toString("hex"), hash.toString("hex"));
+            if (Number(result.changes) === 0) {
+                return res.status(409).json({ error: "An account with this email already exists. Sign in instead." });
+            }
+            startUserSession(req, res, next, Number(result.lastInsertRowid));
+        });
+    });
+    app.post("/api/auth/user-login", userLoginLimiter, requireCsrf, (req, res, next) => {
+        const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
+        const userPassword = String(req.body && req.body.password || "");
+        if (userEmail.length > 254 || userPassword.length > 128) {
+            return res.status(401).json({ error: "Email or password is incorrect." });
+        }
+        const user = db.prepare("SELECT id, password_salt, password_hash FROM users WHERE email = ?").get(userEmail);
+        const salt = user ? Buffer.from(user.password_salt, "hex") : dummyUserSalt;
+        crypto.scrypt(userPassword, salt, 64, (hashError, submittedHash) => {
+            if (hashError) return next(hashError);
+            const passwordMatches = user
+                && crypto.timingSafeEqual(submittedHash, Buffer.from(user.password_hash, "hex"));
+            if (!passwordMatches) return res.status(401).json({ error: "Email or password is incorrect." });
+            startUserSession(req, res, next, Number(user.id));
+        });
+    });
+    app.get("/api/user/session", (req, res) => {
+        if (!Number.isSafeInteger(req.session.userId)) {
+            return res.json({ authenticated: false });
+        }
+        const user = db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(req.session.userId);
+        if (!user) return res.json({ authenticated: false });
+        res.set("Cache-Control", "no-store");
+        res.json({ authenticated: true, user });
+    });
+    app.patch("/api/user/profile", requireUser, requireCsrf, (req, res) => {
+        const name = String(req.body && req.body.name || "").trim();
+        if (name.length < 2 || name.length > 80) {
+            return res.status(400).json({ error: "Your name must be between 2 and 80 characters." });
+        }
+        const result = db.prepare("UPDATE users SET name = ? WHERE id = ?").run(name, req.session.userId);
+        if (Number(result.changes) === 0) return res.status(401).json({ error: "Account not found. Sign in again." });
+        const user = db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(req.session.userId);
+        res.json({ ok: true, user });
+    });
+    app.post("/api/auth/user-logout", requireUser, requireCsrf, (req, res, next) => {
+        req.session.destroy((error) => {
+            if (error) return next(error);
+            res.clearCookie("mb.admin", { httpOnly: true, sameSite: "strict", secure: env.NODE_ENV === "production" });
+            res.json({ ok: true, redirect: "/website/index.html" });
+        });
+    });
+    app.post("/api/auth/forgot-password", passwordResetLimiter, requireCsrf, (req, res) => {
+        if (!mailer) {
+            const error = smtpPartiallyConfigured
+                ? "SMTP setup is incomplete. Add the Gmail App Password to SMTP_PASSWORD in .env, then restart the server."
+                : "Password recovery email is not configured. Please contact support.";
+            return res.status(503).json({ error });
+        }
+        const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
+        if (userEmail.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+            const user = db.prepare("SELECT id, email FROM users WHERE email = ?").get(userEmail);
+            if (user) {
+                const token = crypto.randomBytes(32).toString("base64url");
+                const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+                const expiresAt = Date.now() + 30 * 60 * 1000;
+                db.prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at <= ?")
+                    .run(user.id, Date.now());
+                db.prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+                    .run(tokenHash, user.id, expiresAt);
+                const resetUrl = `${appBaseUrl}/auth/reset-password.html?token=${token}`;
+                const message = {
+                    from: String(env.SMTP_FROM).trim(),
+                    to: user.email,
+                    subject: "Reset your Marketing Booster password",
+                    text: `Use this one-time link within 30 minutes to reset your password:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
+                    html: `<p>Use this one-time link within 30 minutes to reset your password:</p><p><a href="${resetUrl}">Reset your password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+                    disableFileAccess: true,
+                    disableUrlAccess: true
+                };
+                setImmediate(() => {
+                    Promise.resolve()
+                        .then(() => mailer.sendMail(message))
+                        .catch((error) => {
+                            db.prepare("DELETE FROM password_resets WHERE token_hash = ?").run(tokenHash);
+                            console.error("Password-reset email delivery failed.", { code: error.code || "UNKNOWN" });
+                        });
+                });
+            }
+        }
+        res.set("Cache-Control", "no-store");
+        res.json({
+            ok: true,
+            message: "If an account matches that email, reset instructions will be sent shortly. Contact support if they do not arrive."
+        });
+    });
+    app.post("/api/auth/reset-password", passwordResetLimiter, (req, res, next) => {
+        const token = String(req.body && req.body.token || "");
+        const newPassword = String(req.body && req.body.password || "");
+        if (!/^[A-Za-z0-9_-]{43}$/.test(token) || newPassword.length < 8 || newPassword.length > 128) {
+            return res.status(400).json({ error: "The reset link is invalid or expired, or the password is not valid." });
+        }
+
+        const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+        const salt = crypto.randomBytes(16);
+        crypto.scrypt(newPassword, salt, 64, (hashError, passwordHash) => {
+            if (hashError) return next(hashError);
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                const reset = db.prepare(`
+                    SELECT user_id FROM password_resets
+                    WHERE token_hash = ? AND expires_at > ?
+                `).get(tokenHash, Date.now());
+                if (!reset) {
+                    db.exec("ROLLBACK");
+                    return res.status(400).json({ error: "The reset link is invalid or expired." });
+                }
+
+                db.prepare("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?")
+                    .run(salt.toString("hex"), passwordHash.toString("hex"), reset.user_id);
+                db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(reset.user_id);
+                const activeSessions = db.prepare("SELECT sid, sess FROM sessions").all();
+                const deleteSession = db.prepare("DELETE FROM sessions WHERE sid = ?");
+                for (const activeSession of activeSessions) {
+                    if (JSON.parse(activeSession.sess).userId === reset.user_id) {
+                        deleteSession.run(activeSession.sid);
+                    }
+                }
+                db.exec("COMMIT");
+                res.json({ ok: true, redirect: "/auth/user-login.html" });
+            } catch (error) {
+                db.exec("ROLLBACK");
+                next(error);
+            }
+        });
+    });
+
+    app.post("/api/leads", leadLimiter, (req, res) => {
+        const name = String(req.body && req.body.name || "").trim();
+        const leadEmail = String(req.body && req.body.email || "").trim().toLowerCase();
+        const phone = String(req.body && req.body.phone || "").trim();
+        const message = String(req.body && req.body.message || "").trim();
+        if (name.length < 2 || name.length > 100
+            || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(leadEmail) || leadEmail.length > 254
+            || phone.length > 40 || message.length < 10 || message.length > 3000) {
+            return res.status(400).json({ error: "Please enter a valid name, email, and message (10-3000 characters)." });
+        }
+        const result = db.prepare("INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?)")
+            .run(name, leadEmail, phone, message);
+        res.status(201).json({ ok: true, id: Number(result.lastInsertRowid) });
+    });
+
+    app.post("/api/track", trackingLimiter, (req, res) => {
+        const page = String(req.body && req.body.page || "");
+        if (!/^\/website\/[a-z0-9/_-]{1,160}\.html$/i.test(page)) {
+            return res.status(400).json({ error: "Invalid page path." });
+        }
+        db.prepare("INSERT INTO page_views (page) VALUES (?)").run(page);
+        res.status(204).end();
+    });
+
+    app.get("/api/admin/summary", requireAdmin, (_req, res) => {
+        const leads = db.prepare(`
+            SELECT COUNT(*) AS total,
+                SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new
+            FROM leads
+        `).get();
+        const views = db.prepare("SELECT COUNT(*) AS total FROM page_views").get();
+        const services = db.prepare("SELECT COUNT(*) AS total FROM services").get();
+        res.json({
+            leads: Number(leads.total),
+            newLeads: Number(leads.new || 0),
+            pageViews: Number(views.total),
+            services: Number(services.total)
+        });
+    });
+    app.get("/api/admin/leads", requireAdmin, (_req, res) => {
+        const rows = db.prepare(`
+            SELECT id, name, email, phone, message, status, created_at AS createdAt
+            FROM leads ORDER BY id DESC LIMIT 200
+        `).all();
+        res.json({ leads: rows });
+    });
+    app.patch("/api/admin/leads/:id", requireAdmin, requireCsrf, (req, res) => {
+        const status = String(req.body && req.body.status || "");
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id) || id < 1 || !["new", "contacted", "closed"].includes(status)) {
+            return res.status(400).json({ error: "Invalid lead status." });
+        }
+        const result = db.prepare("UPDATE leads SET status = ? WHERE id = ?").run(status, id);
+        if (Number(result.changes) === 0) return res.status(404).json({ error: "Lead not found." });
+        res.json({ ok: true });
+    });
+    app.get("/api/admin/services", requireAdmin, (_req, res) => {
+        res.json({ services: db.prepare("SELECT id, title, summary FROM services ORDER BY rowid").all() });
+    });
+    app.put("/api/admin/services/:id", requireAdmin, requireCsrf, (req, res) => {
+        const id = String(req.params.id);
+        const title = String(req.body && req.body.title || "").trim();
+        const summary = String(req.body && req.body.summary || "").trim();
+        if (!serviceSeeds.some(([serviceId]) => serviceId === id)) {
+            return res.status(404).json({ error: "Service not found." });
+        }
+        if (title.length < 2 || title.length > 120 || summary.length > 500) {
+            return res.status(400).json({ error: "Use a title (2-120 characters) and a summary up to 500 characters." });
+        }
+        db.prepare("UPDATE services SET title = ?, summary = ? WHERE id = ?").run(title, summary, id);
+        res.json({ ok: true });
+    });
+    app.get("/api/services", (_req, res) => {
+        res.set("Cache-Control", "no-store");
+        res.json({ services: db.prepare("SELECT id, title, summary FROM services ORDER BY rowid").all() });
+    });
+
+    for (const legacyPage of ["analytics.html", "campaigns.html", "audience.html", "reports.html", "settings.html"]) {
+        app.get(`/admin/${legacyPage}`, requireAdminPage, (_req, res) => res.redirect("/admin/dashboard.html"));
+    }
+    app.get("/admin/dashbaord.html", requireAdminPage, (_req, res) => res.redirect("/admin/dashboard.html"));
+    app.use("/admin", requireAdminPage, express.static(path.join(rootDir, "admin"), { index: false }));
+    app.use("/website", express.static(path.join(rootDir, "website")));
+    app.use("/auth", express.static(path.join(rootDir, "auth")));
+    app.use(express.static(rootDir, { index: false, dotfiles: "deny" }));
+
+    app.use((error, _req, res, _next) => {
+        console.error(error);
+        res.status(500).json({ error: "An unexpected server error occurred." });
+    });
+
+    app.locals.closeDatabase = () => db.close();
+    return app;
+}
+
+if (require.main === module) {
+    const app = createApp();
+    const port = Number(process.env.PORT || 3000);
+    app.listen(port, () => console.log(`Marketing Booster admin server listening on port ${port}`));
+}
+
+module.exports = { createApp };
