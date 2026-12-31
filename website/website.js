@@ -188,4 +188,8 @@ if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         element.style.setProperty("--reveal-delay", `${Math.min(siblingIndex * 65, 260)}ms`);
         revealObserver.observe(element);
     });
+
+    window.setTimeout(() => {
+        revealTargets.forEach((element) => element.classList.add("is-visible"));
+    }, 2500);
 }

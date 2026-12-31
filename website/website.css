@@ -23,6 +23,25 @@ body {
     background: #fff;
 }
 
+.skip-link {
+    position: fixed;
+    z-index: 100;
+    top: 8px;
+    left: 8px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    color: #fff;
+    background: var(--deep-green);
+    font-size: 12px;
+    font-weight: 800;
+    transform: translateY(-140%);
+    transition: transform 160ms ease;
+}
+
+.skip-link:focus {
+    transform: translateY(0);
+}
+
 a {
     color: inherit;
     text-decoration: none;
@@ -1929,4 +1948,131 @@ a {
     background: #f3f6ef;
     font-size: 12px;
     line-height: 1.7;
+}
+
+@media (max-width: 700px) {
+    .site-header {
+        width: min(100% - 24px, 1240px);
+        min-height: 72px;
+    }
+
+    .hero {
+        width: min(100% - 24px, 1240px);
+        min-height: auto;
+        grid-template-columns: 1fr;
+        gap: 28px;
+        padding: 24px 0 48px;
+    }
+
+    .hero h1 {
+        margin-top: 18px;
+        font-size: clamp(40px, 13vw, 56px);
+        letter-spacing: -2.2px;
+    }
+
+    .hero-description {
+        font-size: 13px;
+    }
+
+    .hero-actions {
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .hero-actions .primary-cta,
+    .hero-actions .text-cta {
+        width: 100%;
+    }
+
+    .hero-actions .text-cta {
+        min-height: 42px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #dde6da;
+        border-radius: 8px;
+    }
+
+    .hero-art {
+        min-height: 360px;
+        border-radius: 20px;
+    }
+
+    .hero-floating-card {
+        top: 14px;
+        right: 14px;
+    }
+
+    .trust-strip {
+        min-height: auto;
+        grid-template-columns: 1fr;
+        gap: 8px;
+        padding: 16px 16px;
+    }
+
+    .trust-strip i {
+        display: none;
+    }
+
+    .services-section,
+    .journey-section {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .service-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .service-visual {
+        height: 190px;
+    }
+
+    .service-card h4 {
+        font-size: 20px;
+    }
+
+    .service-card ul {
+        font-size: 12px;
+    }
+
+    .service-card > .primary-cta,
+    .service-content > .primary-cta {
+        min-height: 42px;
+        width: fit-content;
+        font-size: 11px;
+    }
+
+    .journey-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .results-section {
+        grid-template-columns: 1fr;
+        gap: 28px;
+        padding: 48px 16px;
+    }
+
+    .final-cta {
+        padding: 64px 16px;
+    }
+
+    .contact-section {
+        grid-template-columns: 1fr;
+        padding: 48px 16px;
+    }
+
+    .contact-copy h2 {
+        font-size: clamp(38px, 12vw, 56px);
+    }
+
+    .footer-main {
+        grid-template-columns: 1fr;
+    }
+
+    .footer-bottom {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 12px;
+    }
 }
