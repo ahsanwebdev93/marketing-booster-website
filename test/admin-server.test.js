@@ -130,13 +130,15 @@ test("admin login, protected APIs, website leads and service edits work end to e
         body: JSON.stringify({
             title: "API Development",
             summary: "Build reliable APIs for connected products.",
-            category: "development"
+            category: "development",
+            image_url: "https://example.com/api.jpg"
         })
     });
     assert.equal(createService.status, 201);
     const createdService = (await createService.json()).service;
     assert.equal(createdService.id, "api-development");
     assert.equal(createdService.category, "development");
+    assert.equal(createdService.image_url, "https://example.com/api.jpg");
 
     const editCreatedService = await fetch(`${origin}/api/admin/services/api-development`, {
         method: "PUT",

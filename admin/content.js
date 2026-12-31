@@ -17,6 +17,7 @@ async function renderServices() {
                 </select>
             </label>
             <label>Short description <textarea name="summary" maxlength="500" rows="3" placeholder="Optional short description shown with this service">${escapeContent(service.summary)}</textarea></label>
+            <label>Service image URL <input name="image_url" type="url" maxlength="2000" value="${escapeContent(service.image_url || "")}" placeholder="https://example.com/service.jpg"></label>
             <div class="service-form-actions">
                 <button class="add-button" type="submit">Save service</button>
                 <button class="lead-delete-button" type="button" data-delete-service="${service.id}">Delete</button>
@@ -42,7 +43,8 @@ servicesList.addEventListener("submit", async (event) => {
             body: JSON.stringify({
                 title: form.elements.title.value,
                 summary: form.elements.summary.value,
-                category: form.elements.category.value
+                category: form.elements.category.value,
+                image_url: form.elements.image_url.value
             })
         });
         showAdminSuccess("Service details saved.");
@@ -83,7 +85,8 @@ createForm.addEventListener("submit", async (event) => {
             body: JSON.stringify({
                 title: createForm.elements.title.value,
                 summary: createForm.elements.summary.value,
-                category: createForm.elements.category.value
+                category: createForm.elements.category.value,
+                image_url: createForm.elements.image_url.value
             })
         });
         createForm.reset();

@@ -158,19 +158,66 @@ fetch("/api/services")
         return response.json();
     })
     .then(({ services }) => {
-        const existingIds = new Set([...document.querySelectorAll(".service-card h4")]
-            .map((heading) => heading.textContent.trim().toLowerCase()));
         const ecommerceGrid = document.querySelector(".service-category:not(.development-services) .service-grid");
         const developmentGrid = document.querySelector(".development-services .service-grid");
+        const serviceMap = new Map(services.map((service) => [service.id, service]));
+
+        document.querySelectorAll(".service-card[data-service-id]").forEach((card) => {
+            const service = serviceMap.get(card.dataset.serviceId);
+            if (!service) {
+                return;
+            }
+            const targetGrid = service.category === "ecommerce" ? ecommerceGrid : developmentGrid;
+            if (targetGrid && card.parentElement !== targetGrid) targetGrid.append(card);
+            card.querySelector("h4").textContent = service.title;
+            const existingSummary = card.querySelector(".service-admin-summary");
+            if (service.summary) {
+                if (existingSummary) {
+                    existingSummary.textContent = service.summary;
+                } else {
+                    const summary = document.createElement("p");
+                    summary.className = "service-admin-summary";
+                    summary.textContent = service.summary;
+                    card.querySelector(".service-content").append(summary);
+                }
+            } else if (existingSummary) {
+                existingSummary.remove();
+            }
+            if (service.image_url) {
+                let image = card.querySelector(".service-image");
+                if (!image) {
+                    const visual = card.querySelector(".service-visual");
+                    if (visual) {
+                        image = document.createElement("img");
+                        image.className = "service-image";
+                        image.loading = "lazy";
+                        image.decoding = "async";
+                        image.alt = "";
+                        visual.prepend(image);
+                    }
+                }
+                if (image) image.src = service.image_url;
+            }
+        });
 
         services.forEach((service) => {
-            if (existingIds.has(service.title.trim().toLowerCase())
-                || document.querySelector(`[data-dynamic-service="${service.id}"]`)) return;
+            if (document.querySelector(`[data-service-id="${CSS.escape(service.id)}"], [data-dynamic-service="${CSS.escape(service.id)}"]`)) return;
             const grid = service.category === "ecommerce" ? ecommerceGrid : developmentGrid;
             if (!grid) return;
             const card = document.createElement("article");
             card.className = "service-card";
             card.dataset.dynamicService = service.id;
+            const visual = document.createElement("div");
+            visual.className = "service-visual";
+            if (service.image_url) {
+                const image = document.createElement("img");
+                image.className = "service-image";
+                image.src = service.image_url;
+                image.alt = "";
+                image.loading = "lazy";
+                image.decoding = "async";
+                visual.append(image);
+            }
             const title = document.createElement("h4");
             title.textContent = service.title;
             const summary = document.createElement("p");
@@ -183,7 +230,7 @@ fetch("/api/services")
             link.className = "primary-cta";
             link.href = `services-blog.html#${encodeURIComponent(service.id)}`;
             link.textContent = "More Info";
-            card.append(content, link);
+            card.append(visual, content, link);
             grid.append(card);
         });
     })
