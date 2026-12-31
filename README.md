@@ -27,6 +27,8 @@ Open `http://localhost:3000/` for the public website, `http://localhost:3000/aut
 
 The user login page includes a one-time password reset flow. To deliver reset links, configure `APP_BASE_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` in `.env`, then restart the server. Gmail accounts need an app password; never use or commit your normal email password. Reset tokens expire after 30 minutes, are stored hashed, and can only be used once. Until SMTP is configured, the recovery form directs users to contact support.
 
+When a visitor submits the website inquiry form, the app sends a confirmation email to the visitor and a notification to `ADMIN_EMAIL`. The inquiry remains saved even if email delivery is unavailable.
+
 ## Vercel deployment
 
 The project exports its Express app from the root `server.js`, which Vercel detects and runs as a Node.js Function. Set the project Node.js version to 22.x or newer. Vercel's function filesystem is ephemeral, so production uses PostgreSQL instead of the local SQLite file.

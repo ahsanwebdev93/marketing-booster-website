@@ -446,7 +446,41 @@ function createApp(options = {}) {
             "INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?) RETURNING id",
             [name, leadEmail, phone, message]
         );
-        res.status(201).json({ ok: true, id: Number(result.lastInsertRowid) });
+        const leadId = Number(result.lastInsertRowid);
+        let emailSent = false;
+        if (mailer) {
+            const safeText = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                "\"": "&quot;",
+                "'": "&#39;"
+            })[character]);
+            const userMessage = {
+                from: String(env.SMTP_FROM).trim(),
+                to: leadEmail,
+                replyTo: email,
+                subject: "We received your Marketing Booster inquiry",
+                text: `Hi ${name},\n\nThank you for contacting Marketing Booster. We received your inquiry and our team will get back to you soon.\n\nYour message:\n${message}\n\nInquiry reference: #${leadId}\n`,
+                html: `<p>Hi ${safeText(name)},</p><p>Thank you for contacting <strong>Marketing Booster</strong>. We received your inquiry and our team will get back to you soon.</p><p><strong>Your message:</strong></p><p>${safeText(message).replace(/\r?\n/g, "<br>")}</p><p>Inquiry reference: <strong>#${leadId}</strong></p>`
+            };
+            const adminMessage = {
+                from: String(env.SMTP_FROM).trim(),
+                to: email,
+                replyTo: leadEmail,
+                subject: `New website inquiry #${leadId} from ${name}`,
+                text: `New project inquiry\n\nName: ${name}\nEmail: ${leadEmail}\nPhone: ${phone || "Not provided"}\n\nMessage:\n${message}\n`,
+                html: `<h2>New website inquiry #${leadId}</h2><p><strong>Name:</strong> ${safeText(name)}<br><strong>Email:</strong> ${safeText(leadEmail)}<br><strong>Phone:</strong> ${safeText(phone || "Not provided")}</p><p><strong>Message:</strong></p><p>${safeText(message).replace(/\r?\n/g, "<br>")}</p>`
+            };
+            try {
+                await mailer.sendMail(userMessage);
+                await mailer.sendMail(adminMessage);
+                emailSent = true;
+            } catch (deliveryError) {
+                console.error("Inquiry email delivery failed.", { code: deliveryError.code || "UNKNOWN" });
+            }
+        }
+        res.status(201).json({ ok: true, id: leadId, emailSent });
     });
 
     app.post("/api/track", trackingLimiter, async (req, res) => {

@@ -316,4 +316,19 @@ test("user registration, sign-in, and editable profile persist securely", async 
         headers: { Cookie: login.headers.get("set-cookie").split(";")[0] }
     });
     assert.deepEqual(await staleProfile.json(), { authenticated: false });
+
+    const leadResponse = await fetch(`${origin}/api/leads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            name: "Email Test Visitor",
+            email: "visitor@example.test",
+            phone: "03123456789",
+            message: "Please send me information about a custom website."
+        })
+    });
+    assert.equal(leadResponse.status, 201);
+    assert.equal((await leadResponse.json()).emailSent, true);
+    assert.equal(sentEmails.length, 3);
+    assert.equal(sentEmails.some((message) => message.to === "visitor@example.test"), true);
 });

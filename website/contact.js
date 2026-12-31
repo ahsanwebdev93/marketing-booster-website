@@ -15,7 +15,9 @@ contactForm.addEventListener("submit", async (event) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Your message could not be sent.");
         contactForm.reset();
-        contactStatus.textContent = "Thanks — your project inquiry has been sent.";
+        contactStatus.textContent = result.emailSent
+            ? "Thanks — your inquiry was sent and a confirmation email is on its way."
+            : "Thanks — your project inquiry was saved. Our team will contact you.";
     } catch (error) {
         contactStatus.textContent = error.message;
     } finally {
