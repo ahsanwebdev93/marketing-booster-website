@@ -23,6 +23,32 @@ fetch("/api/services")
             }
             summary.textContent = service.summary;
         });
+
+        const ecommerceGrid = document.querySelector("#ecommerce-house .service-guide-grid");
+        const developmentGrid = document.querySelector("#development-house .service-guide-grid");
+        const existingIds = new Set([...document.querySelectorAll(".service-guide-card")].map((card) => card.id));
+
+        services.forEach((service) => {
+            if (existingIds.has(service.id)) return;
+            const grid = service.category === "ecommerce" ? ecommerceGrid : developmentGrid;
+            if (!grid) return;
+            const card = document.createElement("article");
+            card.className = "service-guide-card";
+            card.id = service.id;
+            const top = document.createElement("div");
+            top.className = "service-guide-card-top";
+            top.innerHTML = '<span>NEW</span><i class="fa-solid fa-sparkles" aria-hidden="true"></i>';
+            const kicker = document.createElement("p");
+            kicker.className = "service-guide-kicker";
+            kicker.textContent = "CUSTOM SERVICE";
+            const title = document.createElement("h3");
+            title.textContent = service.title;
+            const description = document.createElement("p");
+            description.textContent = service.summary || "A tailored service available for your next project.";
+            card.append(top, kicker, title, description);
+            grid.append(card);
+            existingIds.add(service.id);
+        });
     })
     .catch((error) => console.error(error));
 

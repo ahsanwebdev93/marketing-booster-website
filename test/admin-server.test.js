@@ -124,6 +124,37 @@ test("admin login, protected APIs, website leads and service edits work end to e
     const publicServices = (await publicServicesResponse.json()).services;
     assert.equal(publicServices[0].title, "Storefronts for growing brands");
 
+    const createService = await fetch(`${origin}/api/admin/services`, {
+        method: "POST",
+        headers: { Cookie: adminCookie, "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
+        body: JSON.stringify({
+            title: "API Development",
+            summary: "Build reliable APIs for connected products.",
+            category: "development"
+        })
+    });
+    assert.equal(createService.status, 201);
+    const createdService = (await createService.json()).service;
+    assert.equal(createdService.id, "api-development");
+    assert.equal(createdService.category, "development");
+
+    const editCreatedService = await fetch(`${origin}/api/admin/services/api-development`, {
+        method: "PUT",
+        headers: { Cookie: adminCookie, "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
+        body: JSON.stringify({
+            title: "API Integration",
+            summary: "Connect systems with secure APIs.",
+            category: "development"
+        })
+    });
+    assert.equal(editCreatedService.status, 200);
+
+    const deleteCreatedService = await fetch(`${origin}/api/admin/services/api-development`, {
+        method: "DELETE",
+        headers: { Cookie: adminCookie, "X-CSRF-Token": adminCsrf }
+    });
+    assert.equal(deleteCreatedService.status, 204);
+
     const trackResponse = await fetch(`${origin}/api/track`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

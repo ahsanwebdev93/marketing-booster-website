@@ -1098,6 +1098,20 @@ select:focus-visible {
     align-items: stretch;
 }
 
+.service-create-panel {
+    margin-bottom: 14px;
+}
+
+.service-create-panel .service-edit-form {
+    margin-top: 14px;
+}
+
+.service-form-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .service-edit-heading {
     display: flex;
     align-items: center;

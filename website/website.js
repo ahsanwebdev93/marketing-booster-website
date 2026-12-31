@@ -152,6 +152,43 @@ fetch("/api/track", {
     keepalive: true
 }).catch((error) => console.error(error));
 
+fetch("/api/services")
+    .then((response) => {
+        if (!response.ok) throw new Error("Could not load services.");
+        return response.json();
+    })
+    .then(({ services }) => {
+        const existingIds = new Set([...document.querySelectorAll(".service-card h4")]
+            .map((heading) => heading.textContent.trim().toLowerCase()));
+        const ecommerceGrid = document.querySelector(".service-category:not(.development-services) .service-grid");
+        const developmentGrid = document.querySelector(".development-services .service-grid");
+
+        services.forEach((service) => {
+            if (existingIds.has(service.title.trim().toLowerCase())
+                || document.querySelector(`[data-dynamic-service="${service.id}"]`)) return;
+            const grid = service.category === "ecommerce" ? ecommerceGrid : developmentGrid;
+            if (!grid) return;
+            const card = document.createElement("article");
+            card.className = "service-card";
+            card.dataset.dynamicService = service.id;
+            const title = document.createElement("h4");
+            title.textContent = service.title;
+            const summary = document.createElement("p");
+            summary.textContent = service.summary || "A custom service added to your business solutions.";
+            summary.style.cssText = "margin-top:8px;color:#526357;font-size:10px;line-height:1.65;";
+            const content = document.createElement("div");
+            content.className = "service-content";
+            content.append(title, summary);
+            const link = document.createElement("a");
+            link.className = "primary-cta";
+            link.href = `services-blog.html#${encodeURIComponent(service.id)}`;
+            link.textContent = "More Info";
+            card.append(content, link);
+            grid.append(card);
+        });
+    })
+    .catch((error) => console.error(error));
+
 const revealTargets = document.querySelectorAll([
     ".hero-copy",
     ".hero-art",

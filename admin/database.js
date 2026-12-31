@@ -104,6 +104,7 @@ function createPostgresDatabase(connectionString, serviceSeeds) {
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 summary TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'development',
                 sort_order INTEGER NOT NULL DEFAULT 0
             )`,
             `CREATE TABLE IF NOT EXISTS page_views (
@@ -112,19 +113,24 @@ function createPostgresDatabase(connectionString, serviceSeeds) {
                 created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
             )`,
             "ALTER TABLE services ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE services ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'development'",
             "CREATE INDEX IF NOT EXISTS page_views_created_at_idx ON page_views(created_at)",
             "CREATE INDEX IF NOT EXISTS leads_created_at_idx ON leads(created_at)"
         ];
         for (const statement of statements) await pool.query(statement);
 
         for (const [sortOrder, [id, title]] of serviceSeeds.entries()) {
+            const category = sortOrder < 6 ? "ecommerce" : "development";
             await pool.query(
-                `INSERT INTO services (id, title, summary, sort_order)
-                 VALUES ($1, $2, '', $3)
+                `INSERT INTO services (id, title, summary, category, sort_order)
+                 VALUES ($1, $2, '', $3, $4)
                  ON CONFLICT (id) DO NOTHING`,
-                [id, title, sortOrder]
+                [id, title, category, sortOrder]
             );
-            await pool.query("UPDATE services SET sort_order = $1 WHERE id = $2", [sortOrder, id]);
+            await pool.query(
+                "UPDATE services SET category = $1, sort_order = $2 WHERE id = $3",
+                [category, sortOrder, id]
+            );
         }
     })();
 
@@ -169,6 +175,7 @@ function createSqliteDatabase(dataDir, databasePath, serviceSeeds) {
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             summary TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'development',
             sort_order INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS page_views (
@@ -183,6 +190,9 @@ function createSqliteDatabase(dataDir, databasePath, serviceSeeds) {
     const columns = native.prepare("PRAGMA table_info(services)").all();
     if (!columns.some((column) => column.name === "sort_order")) {
         native.exec("ALTER TABLE services ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!columns.some((column) => column.name === "category")) {
+        native.exec("ALTER TABLE services ADD COLUMN category TEXT NOT NULL DEFAULT 'development'");
     }
 
     const database = {
@@ -213,12 +223,14 @@ function createSqliteDatabase(dataDir, databasePath, serviceSeeds) {
     };
 
     const insertService = native.prepare(
-        "INSERT INTO services (id, title, summary, sort_order) VALUES (?, ?, '', ?) ON CONFLICT(id) DO NOTHING"
+        "INSERT INTO services (id, title, summary, category, sort_order) VALUES (?, ?, '', ?, ?) ON CONFLICT(id) DO NOTHING"
     );
     const updateOrder = native.prepare("UPDATE services SET sort_order = ? WHERE id = ?");
+    const updateCategory = native.prepare("UPDATE services SET category = ? WHERE id = ?");
     for (const [sortOrder, [id, title]] of serviceSeeds.entries()) {
-        insertService.run(id, title, sortOrder);
+        insertService.run(id, title, sortOrder < 6 ? "ecommerce" : "development", sortOrder);
         updateOrder.run(sortOrder, id);
+        updateCategory.run(sortOrder < 6 ? "ecommerce" : "development", id);
     }
 
     return database;

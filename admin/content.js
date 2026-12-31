@@ -1,4 +1,5 @@
 const servicesList = document.querySelector("#services-list");
+const createForm = document.querySelector("#service-create-form");
 
 async function renderServices() {
     const { services } = await adminRequest("/api/admin/services");
@@ -9,8 +10,17 @@ async function renderServices() {
                 <a href="/website/services-blog.html#${service.id}" target="_blank" rel="noopener noreferrer">Preview ↗</a>
             </div>
             <label>Service title <input name="title" maxlength="120" required value="${escapeContent(service.title)}"></label>
+            <label>Category
+                <select name="category" required>
+                    <option value="ecommerce" ${service.category === "ecommerce" ? "selected" : ""}>E-commerce Software House</option>
+                    <option value="development" ${service.category === "development" ? "selected" : ""}>Development Software House</option>
+                </select>
+            </label>
             <label>Short description <textarea name="summary" maxlength="500" rows="3" placeholder="Optional short description shown with this service">${escapeContent(service.summary)}</textarea></label>
-            <button class="add-button" type="submit">Save service</button>
+            <div class="service-form-actions">
+                <button class="add-button" type="submit">Save service</button>
+                <button class="lead-delete-button" type="button" data-delete-service="${service.id}">Delete</button>
+            </div>
         </form>`).join("");
 }
 
@@ -31,13 +41,58 @@ servicesList.addEventListener("submit", async (event) => {
             headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
             body: JSON.stringify({
                 title: form.elements.title.value,
-                summary: form.elements.summary.value
+                summary: form.elements.summary.value,
+                category: form.elements.category.value
             })
         });
         showAdminSuccess("Service details saved.");
         await renderServices();
     } catch (error) {
         showAdminError(error);
+    }
+});
+
+servicesList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-delete-service]");
+    if (!button) return;
+    if (!window.confirm("Delete this service permanently?")) return;
+    button.disabled = true;
+    try {
+        const csrfToken = await getAdminCsrfToken();
+        await adminRequest(`/api/admin/services/${button.dataset.deleteService}`, {
+            method: "DELETE",
+            headers: { "X-CSRF-Token": csrfToken }
+        });
+        showAdminSuccess("Service deleted.");
+        await renderServices();
+    } catch (error) {
+        showAdminError(error);
+        button.disabled = false;
+    }
+});
+
+createForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submitButton = createForm.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    try {
+        const csrfToken = await getAdminCsrfToken();
+        const service = await adminRequest("/api/admin/services", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+            body: JSON.stringify({
+                title: createForm.elements.title.value,
+                summary: createForm.elements.summary.value,
+                category: createForm.elements.category.value
+            })
+        });
+        createForm.reset();
+        showAdminSuccess(`Service created: ${service.service.title}`);
+        await renderServices();
+    } catch (error) {
+        showAdminError(error);
+    } finally {
+        submitButton.disabled = false;
     }
 });
 

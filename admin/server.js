@@ -500,24 +500,62 @@ function createApp(options = {}) {
         res.status(204).end();
     });
     app.get("/api/admin/services", requireAdmin, async (_req, res) => {
-        res.json({ services: await db.all("SELECT id, title, summary FROM services ORDER BY sort_order") });
+        res.json({ services: await db.all("SELECT id, title, summary, category FROM services ORDER BY sort_order") });
+    });
+    app.post("/api/admin/services", requireAdmin, requireCsrf, async (req, res) => {
+        const title = String(req.body && req.body.title || "").trim();
+        const summary = String(req.body && req.body.summary || "").trim();
+        const category = String(req.body && req.body.category || "development");
+        if (title.length < 2 || title.length > 120 || summary.length > 500
+            || !["ecommerce", "development"].includes(category)) {
+            return res.status(400).json({ error: "Use a valid title, summary, and category." });
+        }
+        const idBase = title.toLowerCase().normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 80);
+        if (!idBase) return res.status(400).json({ error: "The service title must include letters or numbers." });
+        let id = idBase;
+        for (let suffix = 2; ; suffix += 1) {
+            const existing = await db.get("SELECT id FROM services WHERE id = ?", [id]);
+            if (!existing) break;
+            id = `${idBase}-${suffix}`;
+        }
+        const order = await db.get("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM services");
+        await db.run(
+            "INSERT INTO services (id, title, summary, category, sort_order) VALUES (?, ?, ?, ?, ?)",
+            [id, title, summary, category, Number(order.next_order)]
+        );
+        res.status(201).json({ service: await db.get("SELECT id, title, summary, category FROM services WHERE id = ?", [id]) });
     });
     app.put("/api/admin/services/:id", requireAdmin, requireCsrf, async (req, res) => {
         const id = String(req.params.id);
         const title = String(req.body && req.body.title || "").trim();
         const summary = String(req.body && req.body.summary || "").trim();
-        if (!serviceSeeds.some(([serviceId]) => serviceId === id)) {
-            return res.status(404).json({ error: "Service not found." });
-        }
-        if (title.length < 2 || title.length > 120 || summary.length > 500) {
+        const category = String(req.body && req.body.category || "");
+        const existing = await db.get("SELECT id FROM services WHERE id = ?", [id]);
+        if (!existing) return res.status(404).json({ error: "Service not found." });
+        if (title.length < 2 || title.length > 120 || summary.length > 500
+            || (category && !["ecommerce", "development"].includes(category))) {
             return res.status(400).json({ error: "Use a title (2-120 characters) and a summary up to 500 characters." });
         }
-        await db.run("UPDATE services SET title = ?, summary = ? WHERE id = ?", [title, summary, id]);
+        if (category) {
+            await db.run("UPDATE services SET title = ?, summary = ?, category = ? WHERE id = ?", [title, summary, category, id]);
+        } else {
+            await db.run("UPDATE services SET title = ?, summary = ? WHERE id = ?", [title, summary, id]);
+        }
         res.json({ ok: true });
+    });
+    app.delete("/api/admin/services/:id", requireAdmin, requireCsrf, async (req, res) => {
+        const id = String(req.params.id);
+        const result = await db.run("DELETE FROM services WHERE id = ?", [id]);
+        if (Number(result.changes) === 0) return res.status(404).json({ error: "Service not found." });
+        res.status(204).end();
     });
     app.get("/api/services", async (_req, res) => {
         res.set("Cache-Control", "no-store");
-        res.json({ services: await db.all("SELECT id, title, summary FROM services ORDER BY sort_order") });
+        res.json({ services: await db.all("SELECT id, title, summary, category FROM services ORDER BY sort_order") });
     });
 
     for (const legacyPage of ["analytics.html", "campaigns.html", "audience.html", "reports.html", "settings.html"]) {
