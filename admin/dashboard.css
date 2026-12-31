@@ -1069,6 +1069,29 @@ select:focus-visible {
     font-weight: 700;
 }
 
+.lead-delete-button {
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid #dfb7ae;
+    border-radius: 7px;
+    color: #9a493c;
+    background: #fff8f6;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.lead-delete-button:hover {
+    border-color: #bd7767;
+    background: #fff1ed;
+}
+
+.lead-delete-button:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
 .service-edit-form {
     display: flex;
     flex-direction: column;

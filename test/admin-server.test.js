@@ -108,6 +108,12 @@ test("admin login, protected APIs, website leads and service edits work end to e
     const updatedLeadsResponse = await fetch(`${origin}/api/admin/leads`, { headers: { Cookie: adminCookie } });
     assert.equal((await updatedLeadsResponse.json()).leads[0].status, "contacted");
 
+    const invalidLeadDelete = await fetch(`${origin}/api/admin/leads/not-an-id`, {
+        method: "DELETE",
+        headers: { Cookie: adminCookie, "X-CSRF-Token": adminCsrf }
+    });
+    assert.equal(invalidLeadDelete.status, 400);
+
     const serviceUpdate = await fetch(`${origin}/api/admin/services/online-store-development`, {
         method: "PUT",
         headers: { Cookie: adminCookie, "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
@@ -126,6 +132,14 @@ test("admin login, protected APIs, website leads and service edits work end to e
     assert.equal(trackResponse.status, 204);
     const summaryResponse = await fetch(`${origin}/api/admin/summary`, { headers: { Cookie: adminCookie } });
     assert.deepEqual(await summaryResponse.json(), { leads: 1, newLeads: 0, pageViews: 1, services: 14 });
+
+    const deleteLead = await fetch(`${origin}/api/admin/leads/${leads[0].id}`, {
+        method: "DELETE",
+        headers: { Cookie: adminCookie, "X-CSRF-Token": adminCsrf }
+    });
+    assert.equal(deleteLead.status, 204);
+    const deletedLeadList = await fetch(`${origin}/api/admin/leads`, { headers: { Cookie: adminCookie } });
+    assert.deepEqual((await deletedLeadList.json()).leads, []);
 
     const logout = await fetch(`${origin}/api/auth/logout`, {
         method: "POST",

@@ -494,6 +494,15 @@ function createApp(options = {}) {
         if (Number(result.changes) === 0) return res.status(404).json({ error: "Lead not found." });
         res.json({ ok: true });
     });
+    app.delete("/api/admin/leads/:id", requireAdmin, requireCsrf, async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id) || id < 1) {
+            return res.status(400).json({ error: "Invalid lead ID." });
+        }
+        const result = await db.run("DELETE FROM leads WHERE id = ?", [id]);
+        if (Number(result.changes) === 0) return res.status(404).json({ error: "Lead not found." });
+        res.status(204).end();
+    });
     app.get("/api/admin/services", requireAdmin, async (_req, res) => {
         res.json({ services: await db.all("SELECT id, title, summary FROM services ORDER BY sort_order") });
     });

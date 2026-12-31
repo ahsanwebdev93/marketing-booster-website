@@ -29,6 +29,7 @@ async function renderLeads() {
                         ).join("")}
                     </select>
                 </label>
+                <button type="button" class="lead-delete-button" data-delete-lead="${lead.id}">Delete</button>
             </div>
         </article>`).join("");
 }
@@ -46,6 +47,25 @@ leadsTable.addEventListener("change", async (event) => {
         showAdminSuccess("Lead status updated.");
     } catch (error) {
         showAdminError(error);
+    }
+});
+
+leadsTable.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-delete-lead]");
+    if (!button) return;
+    if (!window.confirm("Delete this inquiry permanently?")) return;
+    button.disabled = true;
+    try {
+        const csrfToken = await getAdminCsrfToken();
+        await adminRequest(`/api/admin/leads/${button.dataset.deleteLead}`, {
+            method: "DELETE",
+            headers: { "X-CSRF-Token": csrfToken }
+        });
+        showAdminSuccess("Lead deleted.");
+        await renderLeads();
+    } catch (error) {
+        showAdminError(error);
+        button.disabled = false;
     }
 });
 
