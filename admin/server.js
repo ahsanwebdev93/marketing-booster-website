@@ -1,16 +1,17 @@
 require("dotenv").config();
 
 const crypto = require("node:crypto");
-const fs = require("node:fs");
+const { promisify } = require("node:util");
 const path = require("node:path");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const session = require("express-session");
-const SQLite = require("node:sqlite");
 const helmet = require("helmet");
 const nodemailer = require("nodemailer");
+const { createDatabase } = require("./database");
 
 const rootDir = path.resolve(__dirname, "..");
+const scrypt = promisify(crypto.scrypt);
 const serviceSeeds = [
     ["online-store-development", "Online Store Development"],
     ["mobile-apps-ecommerce", "E-commerce Mobile Apps"],
@@ -78,113 +79,53 @@ function createApp(options = {}) {
         : null);
 
     const dataDir = options.dataDir || path.join(rootDir, "data");
-    fs.mkdirSync(dataDir, { recursive: true });
-    const db = new SQLite.DatabaseSync(options.databasePath || path.join(dataDir, "site.sqlite"));
-    db.exec(`
-        PRAGMA journal_mode = WAL;
-        PRAGMA foreign_keys = ON;
-        CREATE TABLE IF NOT EXISTS sessions (
-            sid TEXT PRIMARY KEY,
-            sess TEXT NOT NULL,
-            expires INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            password_salt TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS password_resets (
-            token_hash TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            expires_at INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS leads (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL,
-            phone TEXT NOT NULL DEFAULT '',
-            message TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'closed')),
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS services (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            summary TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS page_views (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            page TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE INDEX IF NOT EXISTS page_views_created_at_idx ON page_views(created_at);
-        CREATE INDEX IF NOT EXISTS leads_created_at_idx ON leads(created_at);
-    `);
+    const db = createDatabase({ env, dataDir, databasePath: options.databasePath, serviceSeeds });
 
-    const insertService = db.prepare("INSERT OR IGNORE INTO services (id, title, summary) VALUES (?, ?, ?)");
-    for (const [id, title] of serviceSeeds) {
-        insertService.run(id, title, "");
-    }
-
-    class SQLiteSessionStore extends session.Store {
+    class DatabaseSessionStore extends session.Store {
         get(sid, callback) {
-            try {
-                const row = db.prepare("SELECT sess, expires FROM sessions WHERE sid = ?").get(sid);
-                if (!row) return callback(null, null);
-                if (row.expires <= Date.now()) {
-                    db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
-                    return callback(null, null);
-                }
-                callback(null, JSON.parse(row.sess));
-            } catch (error) {
-                callback(error);
-            }
+            Promise.resolve(db.get("SELECT sess, expires FROM sessions WHERE sid = ?", [sid]))
+                .then(async (row) => {
+                    if (!row) return callback(null, null);
+                    if (row.expires <= Date.now()) {
+                        await db.run("DELETE FROM sessions WHERE sid = ?", [sid]);
+                        return callback(null, null);
+                    }
+                    callback(null, JSON.parse(row.sess));
+                })
+                .catch(callback);
         }
 
         set(sid, sess, callback = () => {}) {
-            try {
-                const expires = sess.cookie && sess.cookie.expires
-                    ? new Date(sess.cookie.expires).getTime()
-                    : Date.now() + 86400000;
-                db.prepare(`
+            const expires = sess.cookie && sess.cookie.expires
+                ? new Date(sess.cookie.expires).getTime()
+                : Date.now() + 86400000;
+            Promise.resolve(db.run(`
                     INSERT INTO sessions (sid, sess, expires) VALUES (?, ?, ?)
                     ON CONFLICT(sid) DO UPDATE SET sess = excluded.sess, expires = excluded.expires
-                `).run(sid, JSON.stringify(sess), expires);
-                callback(null);
-            } catch (error) {
-                callback(error);
-            }
+                `, [sid, JSON.stringify(sess), expires]))
+                .then(() => callback(null), callback);
         }
 
         destroy(sid, callback = () => {}) {
-            try {
-                db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
-                callback(null);
-            } catch (error) {
-                callback(error);
-            }
+            Promise.resolve(db.run("DELETE FROM sessions WHERE sid = ?", [sid]))
+                .then(() => callback(null), callback);
         }
 
         touch(sid, sess, callback = () => {}) {
-            try {
-                const expires = sess.cookie && sess.cookie.expires
-                    ? new Date(sess.cookie.expires).getTime()
-                    : Date.now() + 86400000;
-                db.prepare("UPDATE sessions SET expires = ? WHERE sid = ?").run(expires, sid);
-                callback(null);
-            } catch (error) {
-                callback(error);
-            }
+            const expires = sess.cookie && sess.cookie.expires
+                ? new Date(sess.cookie.expires).getTime()
+                : Date.now() + 86400000;
+            Promise.resolve(db.run("UPDATE sessions SET expires = ? WHERE sid = ?", [expires, sid]))
+                .then(() => callback(null), callback);
         }
     }
 
     const app = express();
     app.disable("x-powered-by");
     app.set("trust proxy", env.NODE_ENV === "production" ? 1 : false);
+    app.use((req, res, next) => {
+        db.ready.then(() => next(), next);
+    });
     app.use(helmet({
         contentSecurityPolicy: {
             directives: {
@@ -205,7 +146,7 @@ function createApp(options = {}) {
     app.use(session({
         name: "mb.admin",
         secret,
-        store: new SQLiteSessionStore(),
+        store: new DatabaseSessionStore(),
         resave: false,
         saveUninitialized: false,
         cookie: {
@@ -307,6 +248,7 @@ function createApp(options = {}) {
     }
 
     app.get("/", (_req, res) => res.redirect("/website/index.html"));
+    app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
     app.get("/api/auth/csrf", (req, res) => {
         res.set("Cache-Control", "no-store");
         res.json({ csrfToken: csrfToken(req) });
@@ -339,7 +281,7 @@ function createApp(options = {}) {
         });
     });
     app.get("/api/auth/session", requireAdmin, (_req, res) => res.json({ authenticated: true }));
-    app.post("/api/auth/user-register", registrationLimiter, requireCsrf, (req, res, next) => {
+    app.post("/api/auth/user-register", registrationLimiter, requireCsrf, async (req, res, next) => {
         const name = String(req.body && req.body.name || "").trim();
         const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
         const userPassword = String(req.body && req.body.password || "");
@@ -350,51 +292,52 @@ function createApp(options = {}) {
         }
 
         const salt = crypto.randomBytes(16);
-        crypto.scrypt(userPassword, salt, 64, (hashError, hash) => {
-            if (hashError) return next(hashError);
-            const result = db.prepare(`
-                INSERT OR IGNORE INTO users (name, email, password_salt, password_hash)
-                VALUES (?, ?, ?, ?)
-            `).run(name, userEmail, salt.toString("hex"), hash.toString("hex"));
-            if (Number(result.changes) === 0) {
-                return res.status(409).json({ error: "An account with this email already exists. Sign in instead." });
-            }
-            startUserSession(req, res, next, Number(result.lastInsertRowid));
-        });
+        const hash = await scrypt(userPassword, salt, 64);
+        const result = await db.run(`
+            INSERT INTO users (name, email, password_salt, password_hash)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(email) DO NOTHING
+            RETURNING id
+        `, [name, userEmail, salt.toString("hex"), hash.toString("hex")]);
+        if (Number(result.changes) === 0) {
+            return res.status(409).json({ error: "An account with this email already exists. Sign in instead." });
+        }
+        startUserSession(req, res, next, Number(result.lastInsertRowid));
     });
-    app.post("/api/auth/user-login", userLoginLimiter, requireCsrf, (req, res, next) => {
+    app.post("/api/auth/user-login", userLoginLimiter, requireCsrf, async (req, res, next) => {
         const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
         const userPassword = String(req.body && req.body.password || "");
         if (userEmail.length > 254 || userPassword.length > 128) {
             return res.status(401).json({ error: "Email or password is incorrect." });
         }
-        const user = db.prepare("SELECT id, password_salt, password_hash FROM users WHERE email = ?").get(userEmail);
+        const user = await db.get(
+            "SELECT id, password_salt, password_hash FROM users WHERE email = ?",
+            [userEmail]
+        );
         const salt = user ? Buffer.from(user.password_salt, "hex") : dummyUserSalt;
-        crypto.scrypt(userPassword, salt, 64, (hashError, submittedHash) => {
-            if (hashError) return next(hashError);
-            const passwordMatches = user
-                && crypto.timingSafeEqual(submittedHash, Buffer.from(user.password_hash, "hex"));
-            if (!passwordMatches) return res.status(401).json({ error: "Email or password is incorrect." });
-            startUserSession(req, res, next, Number(user.id));
-        });
+        const submittedHash = await scrypt(userPassword, salt, 64);
+        const passwordMatches = user
+            && crypto.timingSafeEqual(submittedHash, Buffer.from(user.password_hash, "hex"));
+        if (!passwordMatches) return res.status(401).json({ error: "Email or password is incorrect." });
+        startUserSession(req, res, next, Number(user.id));
     });
-    app.get("/api/user/session", (req, res) => {
+    app.get("/api/user/session", async (req, res) => {
         if (!Number.isSafeInteger(req.session.userId)) {
             return res.json({ authenticated: false });
         }
-        const user = db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(req.session.userId);
+        const user = await db.get("SELECT id, name, email FROM users WHERE id = ?", [req.session.userId]);
         if (!user) return res.json({ authenticated: false });
         res.set("Cache-Control", "no-store");
         res.json({ authenticated: true, user });
     });
-    app.patch("/api/user/profile", requireUser, requireCsrf, (req, res) => {
+    app.patch("/api/user/profile", requireUser, requireCsrf, async (req, res) => {
         const name = String(req.body && req.body.name || "").trim();
         if (name.length < 2 || name.length > 80) {
             return res.status(400).json({ error: "Your name must be between 2 and 80 characters." });
         }
-        const result = db.prepare("UPDATE users SET name = ? WHERE id = ?").run(name, req.session.userId);
+        const result = await db.run("UPDATE users SET name = ? WHERE id = ?", [name, req.session.userId]);
         if (Number(result.changes) === 0) return res.status(401).json({ error: "Account not found. Sign in again." });
-        const user = db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(req.session.userId);
+        const user = await db.get("SELECT id, name, email FROM users WHERE id = ?", [req.session.userId]);
         res.json({ ok: true, user });
     });
     app.post("/api/auth/user-logout", requireUser, requireCsrf, (req, res, next) => {
@@ -404,7 +347,7 @@ function createApp(options = {}) {
             res.json({ ok: true, redirect: "/website/index.html" });
         });
     });
-    app.post("/api/auth/forgot-password", passwordResetLimiter, requireCsrf, (req, res) => {
+    app.post("/api/auth/forgot-password", passwordResetLimiter, requireCsrf, async (req, res) => {
         if (!mailer) {
             const error = smtpPartiallyConfigured
                 ? "SMTP setup is incomplete. Add the Gmail App Password to SMTP_PASSWORD in .env, then restart the server."
@@ -413,15 +356,19 @@ function createApp(options = {}) {
         }
         const userEmail = String(req.body && req.body.email || "").trim().toLowerCase();
         if (userEmail.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
-            const user = db.prepare("SELECT id, email FROM users WHERE email = ?").get(userEmail);
+            const user = await db.get("SELECT id, email FROM users WHERE email = ?", [userEmail]);
             if (user) {
                 const token = crypto.randomBytes(32).toString("base64url");
                 const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
                 const expiresAt = Date.now() + 30 * 60 * 1000;
-                db.prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at <= ?")
-                    .run(user.id, Date.now());
-                db.prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
-                    .run(tokenHash, user.id, expiresAt);
+                await db.run(
+                    "DELETE FROM password_resets WHERE user_id = ? OR expires_at <= ?",
+                    [user.id, Date.now()]
+                );
+                await db.run(
+                    "INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                    [tokenHash, user.id, expiresAt]
+                );
                 const resetUrl = `${appBaseUrl}/auth/reset-password.html?token=${token}`;
                 const message = {
                     from: String(env.SMTP_FROM).trim(),
@@ -435,8 +382,14 @@ function createApp(options = {}) {
                 setImmediate(() => {
                     Promise.resolve()
                         .then(() => mailer.sendMail(message))
-                        .catch((error) => {
-                            db.prepare("DELETE FROM password_resets WHERE token_hash = ?").run(tokenHash);
+                        .catch(async (error) => {
+                            try {
+                                await db.run("DELETE FROM password_resets WHERE token_hash = ?", [tokenHash]);
+                            } catch (cleanupError) {
+                                console.error("Could not clear undelivered password-reset token.", {
+                                    code: cleanupError.code || "UNKNOWN"
+                                });
+                            }
                             console.error("Password-reset email delivery failed.", { code: error.code || "UNKNOWN" });
                         });
                 });
@@ -448,7 +401,7 @@ function createApp(options = {}) {
             message: "If an account matches that email, reset instructions will be sent shortly. Contact support if they do not arrive."
         });
     });
-    app.post("/api/auth/reset-password", passwordResetLimiter, (req, res, next) => {
+    app.post("/api/auth/reset-password", passwordResetLimiter, async (req, res) => {
         const token = String(req.body && req.body.token || "");
         const newPassword = String(req.body && req.body.password || "");
         if (!/^[A-Za-z0-9_-]{43}$/.test(token) || newPassword.length < 8 || newPassword.length > 128) {
@@ -457,39 +410,33 @@ function createApp(options = {}) {
 
         const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
         const salt = crypto.randomBytes(16);
-        crypto.scrypt(newPassword, salt, 64, (hashError, passwordHash) => {
-            if (hashError) return next(hashError);
-            db.exec("BEGIN IMMEDIATE");
-            try {
-                const reset = db.prepare(`
-                    SELECT user_id FROM password_resets
+        const passwordHash = await scrypt(newPassword, salt, 64);
+        const resetSucceeded = await db.transaction(async (transaction) => {
+            const reset = await transaction.get(`
+                    DELETE FROM password_resets
                     WHERE token_hash = ? AND expires_at > ?
-                `).get(tokenHash, Date.now());
-                if (!reset) {
-                    db.exec("ROLLBACK");
-                    return res.status(400).json({ error: "The reset link is invalid or expired." });
-                }
+                    RETURNING user_id
+                `, [tokenHash, Date.now()]);
+            if (!reset) return false;
 
-                db.prepare("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?")
-                    .run(salt.toString("hex"), passwordHash.toString("hex"), reset.user_id);
-                db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(reset.user_id);
-                const activeSessions = db.prepare("SELECT sid, sess FROM sessions").all();
-                const deleteSession = db.prepare("DELETE FROM sessions WHERE sid = ?");
-                for (const activeSession of activeSessions) {
-                    if (JSON.parse(activeSession.sess).userId === reset.user_id) {
-                        deleteSession.run(activeSession.sid);
-                    }
+            await transaction.run(
+                "UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?",
+                [salt.toString("hex"), passwordHash.toString("hex"), reset.user_id]
+            );
+            await transaction.run("DELETE FROM password_resets WHERE user_id = ?", [reset.user_id]);
+            const activeSessions = await transaction.all("SELECT sid, sess FROM sessions");
+            for (const activeSession of activeSessions) {
+                if (JSON.parse(activeSession.sess).userId === reset.user_id) {
+                    await transaction.run("DELETE FROM sessions WHERE sid = ?", [activeSession.sid]);
                 }
-                db.exec("COMMIT");
-                res.json({ ok: true, redirect: "/auth/user-login.html" });
-            } catch (error) {
-                db.exec("ROLLBACK");
-                next(error);
             }
+            return true;
         });
+        if (!resetSucceeded) return res.status(400).json({ error: "The reset link is invalid or expired." });
+        res.json({ ok: true, redirect: "/auth/user-login.html" });
     });
 
-    app.post("/api/leads", leadLimiter, (req, res) => {
+    app.post("/api/leads", leadLimiter, async (req, res) => {
         const name = String(req.body && req.body.name || "").trim();
         const leadEmail = String(req.body && req.body.email || "").trim().toLowerCase();
         const phone = String(req.body && req.body.phone || "").trim();
@@ -499,28 +446,30 @@ function createApp(options = {}) {
             || phone.length > 40 || message.length < 10 || message.length > 3000) {
             return res.status(400).json({ error: "Please enter a valid name, email, and message (10-3000 characters)." });
         }
-        const result = db.prepare("INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?)")
-            .run(name, leadEmail, phone, message);
+        const result = await db.run(
+            "INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?) RETURNING id",
+            [name, leadEmail, phone, message]
+        );
         res.status(201).json({ ok: true, id: Number(result.lastInsertRowid) });
     });
 
-    app.post("/api/track", trackingLimiter, (req, res) => {
+    app.post("/api/track", trackingLimiter, async (req, res) => {
         const page = String(req.body && req.body.page || "");
         if (!/^\/website\/[a-z0-9/_-]{1,160}\.html$/i.test(page)) {
             return res.status(400).json({ error: "Invalid page path." });
         }
-        db.prepare("INSERT INTO page_views (page) VALUES (?)").run(page);
+        await db.run("INSERT INTO page_views (page) VALUES (?)", [page]);
         res.status(204).end();
     });
 
-    app.get("/api/admin/summary", requireAdmin, (_req, res) => {
-        const leads = db.prepare(`
+    app.get("/api/admin/summary", requireAdmin, async (_req, res) => {
+        const leads = await db.get(`
             SELECT COUNT(*) AS total,
                 SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new
             FROM leads
-        `).get();
-        const views = db.prepare("SELECT COUNT(*) AS total FROM page_views").get();
-        const services = db.prepare("SELECT COUNT(*) AS total FROM services").get();
+        `);
+        const views = await db.get("SELECT COUNT(*) AS total FROM page_views");
+        const services = await db.get("SELECT COUNT(*) AS total FROM services");
         res.json({
             leads: Number(leads.total),
             newLeads: Number(leads.new || 0),
@@ -528,27 +477,27 @@ function createApp(options = {}) {
             services: Number(services.total)
         });
     });
-    app.get("/api/admin/leads", requireAdmin, (_req, res) => {
-        const rows = db.prepare(`
+    app.get("/api/admin/leads", requireAdmin, async (_req, res) => {
+        const rows = await db.all(`
             SELECT id, name, email, phone, message, status, created_at AS createdAt
             FROM leads ORDER BY id DESC LIMIT 200
-        `).all();
+        `);
         res.json({ leads: rows });
     });
-    app.patch("/api/admin/leads/:id", requireAdmin, requireCsrf, (req, res) => {
+    app.patch("/api/admin/leads/:id", requireAdmin, requireCsrf, async (req, res) => {
         const status = String(req.body && req.body.status || "");
         const id = Number(req.params.id);
         if (!Number.isSafeInteger(id) || id < 1 || !["new", "contacted", "closed"].includes(status)) {
             return res.status(400).json({ error: "Invalid lead status." });
         }
-        const result = db.prepare("UPDATE leads SET status = ? WHERE id = ?").run(status, id);
+        const result = await db.run("UPDATE leads SET status = ? WHERE id = ?", [status, id]);
         if (Number(result.changes) === 0) return res.status(404).json({ error: "Lead not found." });
         res.json({ ok: true });
     });
-    app.get("/api/admin/services", requireAdmin, (_req, res) => {
-        res.json({ services: db.prepare("SELECT id, title, summary FROM services ORDER BY rowid").all() });
+    app.get("/api/admin/services", requireAdmin, async (_req, res) => {
+        res.json({ services: await db.all("SELECT id, title, summary FROM services ORDER BY sort_order") });
     });
-    app.put("/api/admin/services/:id", requireAdmin, requireCsrf, (req, res) => {
+    app.put("/api/admin/services/:id", requireAdmin, requireCsrf, async (req, res) => {
         const id = String(req.params.id);
         const title = String(req.body && req.body.title || "").trim();
         const summary = String(req.body && req.body.summary || "").trim();
@@ -558,12 +507,12 @@ function createApp(options = {}) {
         if (title.length < 2 || title.length > 120 || summary.length > 500) {
             return res.status(400).json({ error: "Use a title (2-120 characters) and a summary up to 500 characters." });
         }
-        db.prepare("UPDATE services SET title = ?, summary = ? WHERE id = ?").run(title, summary, id);
+        await db.run("UPDATE services SET title = ?, summary = ? WHERE id = ?", [title, summary, id]);
         res.json({ ok: true });
     });
-    app.get("/api/services", (_req, res) => {
+    app.get("/api/services", async (_req, res) => {
         res.set("Cache-Control", "no-store");
-        res.json({ services: db.prepare("SELECT id, title, summary FROM services ORDER BY rowid").all() });
+        res.json({ services: await db.all("SELECT id, title, summary FROM services ORDER BY sort_order") });
     });
 
     for (const legacyPage of ["analytics.html", "campaigns.html", "audience.html", "reports.html", "settings.html"]) {
@@ -580,6 +529,7 @@ function createApp(options = {}) {
         res.status(500).json({ error: "An unexpected server error occurred." });
     });
 
+    app.locals.ready = db.ready;
     app.locals.closeDatabase = () => db.close();
     return app;
 }

@@ -254,21 +254,21 @@ test("user registration, sign-in, and editable profile persist securely", async 
 
     const resetPage = await fetch(`${origin}/auth/reset-password.html`);
     assert.equal(resetPage.status, 200);
-    const resetPassword = await fetch(`${origin}/api/auth/reset-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: resetToken, password: "new-secure-user-password-2026" })
-    });
-    assert.equal(resetPassword.status, 200);
+    const resetAttempts = await Promise.all([
+        fetch(`${origin}/api/auth/reset-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: resetToken, password: "new-secure-user-password-2026" })
+        }),
+        fetch(`${origin}/api/auth/reset-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: resetToken, password: "another-new-user-password-2026" })
+        })
+    ]);
+    assert.deepEqual(resetAttempts.map((response) => response.status).sort(), [200, 400]);
     const staleProfile = await fetch(`${origin}/api/user/session`, {
         headers: { Cookie: login.headers.get("set-cookie").split(";")[0] }
     });
     assert.deepEqual(await staleProfile.json(), { authenticated: false });
-
-    const reusedToken = await fetch(`${origin}/api/auth/reset-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: resetToken, password: "another-new-user-password-2026" })
-    });
-    assert.equal(reusedToken.status, 400);
 });
