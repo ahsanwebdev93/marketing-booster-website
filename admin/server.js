@@ -442,10 +442,21 @@ function createApp(options = {}) {
             || phone.length > 40 || message.length < 10 || message.length > 3000) {
             return res.status(400).json({ error: "Please enter a valid name, email, and message (10-3000 characters)." });
         }
-        const result = await db.run(
-            "INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?) RETURNING id",
-            [name, leadEmail, phone, message]
-        );
+        let result;
+        let databaseError;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+                result = await db.run(
+                    "INSERT INTO leads (name, email, phone, message) VALUES (?, ?, ?, ?) RETURNING id",
+                    [name, leadEmail, phone, message]
+                );
+                break;
+            } catch (error) {
+                databaseError = error;
+                if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+            }
+        }
+        if (!result) throw databaseError || new Error("Could not save the inquiry.");
         const leadId = Number(result.lastInsertRowid);
         let emailSent = false;
         if (mailer) {

@@ -21,11 +21,11 @@ function createPostgresDatabase(connectionString, serviceSeeds) {
         connectionString,
         max: 1,
         idleTimeoutMillis: 10000,
-        connectionTimeoutMillis: 30000,
+        connectionTimeoutMillis: 60000,
         keepAlive: true,
         keepAliveInitialDelayMillis: 10000,
-        statement_timeout: 30000,
-        query_timeout: 30000
+        statement_timeout: 60000,
+        query_timeout: 60000
     });
     pool.on("error", (error) => {
         console.error("PostgreSQL connection error.", { code: error.code || "UNKNOWN" });
