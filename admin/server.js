@@ -74,7 +74,10 @@ function createApp(options = {}) {
                 user: String(env.SMTP_USER),
                 pass: String(env.SMTP_PASSWORD)
             },
-            tls: { minVersion: "TLSv1.2" }
+            tls: { minVersion: "TLSv1.2" },
+            connectionTimeout: 15000,
+            greetingTimeout: 15000,
+            socketTimeout: 15000
         })
         : null);
 
@@ -379,20 +382,13 @@ function createApp(options = {}) {
                     disableFileAccess: true,
                     disableUrlAccess: true
                 };
-                setImmediate(() => {
-                    Promise.resolve()
-                        .then(() => mailer.sendMail(message))
-                        .catch(async (error) => {
-                            try {
-                                await db.run("DELETE FROM password_resets WHERE token_hash = ?", [tokenHash]);
-                            } catch (cleanupError) {
-                                console.error("Could not clear undelivered password-reset token.", {
-                                    code: cleanupError.code || "UNKNOWN"
-                                });
-                            }
-                            console.error("Password-reset email delivery failed.", { code: error.code || "UNKNOWN" });
-                        });
-                });
+                try {
+                    await mailer.sendMail(message);
+                } catch (error) {
+                    await db.run("DELETE FROM password_resets WHERE token_hash = ?", [tokenHash]);
+                    console.error("Password-reset email delivery failed.", { code: error.code || "UNKNOWN" });
+                    return res.status(502).json({ error: "The reset email could not be delivered. Please try again or contact support." });
+                }
             }
         }
         res.set("Cache-Control", "no-store");
@@ -528,6 +524,11 @@ function createApp(options = {}) {
         app.get(`/admin/${legacyPage}`, requireAdminPage, (_req, res) => res.redirect("/admin/dashboard.html"));
     }
     app.get("/admin/dashbaord.html", requireAdminPage, (_req, res) => res.redirect("/admin/dashboard.html"));
+    for (const adminPage of ["dashboard.html", "leads.html", "content.html"]) {
+        app.get(`/admin/${adminPage}`, requireAdminPage, (_req, res) => {
+            res.sendFile(path.join(rootDir, "admin", adminPage));
+        });
+    }
     app.use("/admin", requireAdminPage, express.static(path.join(rootDir, "admin"), { index: false }));
     app.use("/website", express.static(path.join(rootDir, "website")));
     app.use("/auth", express.static(path.join(rootDir, "auth")));
